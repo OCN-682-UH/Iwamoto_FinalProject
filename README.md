@@ -11,6 +11,8 @@ This repository houses R workflows for estimating avian malaria prevalence from 
 
 The Quarto document (linked below) is the only document/script that needs to be run and it will produce the following three outputs: the GLMMs, plots showing changes in malaria prevalence, and a map showing the different sites used for mosquito sampling. You can reproduce everything by following the Quarto document and cloning this repository for your use. 
 
+[Quarto Report](https://01a254fa-c066-fa63-aa94-e96db8ddc0ca.share.connect.posit.cloud)
+
 **USGS Data Release Reference:**
 
 LaPointe, D.A., Smith, L.K., Aruch, S., Atkinson, C.T., Bellinger, M.R., Buechner, S., Judge, S.W., Paxton, E. and McClure, K.M., 2025, Kīpahulu Valley, Haleakalā National Park, Maui bird, mosquito, and avian malaria infection data, 2002 and 2019: U.S. Geological Survey data release, https://doi.org/10.5066/P1BDBYFY.
