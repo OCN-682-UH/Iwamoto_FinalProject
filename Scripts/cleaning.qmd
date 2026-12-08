@@ -1,0 +1,243 @@
+---
+title: "OCN682 Final Project"
+author: "Mei Iwamoto"
+format: html
+editor: visual
+execute:
+  warning: false   # suppress warnings in all chunks
+  message: false   # suppress package loading messages
+  eval: true       # run all chunks (the default)
+---
+
+## Malaria Prevalence in *Culex quinquefasciatus* mosquitoes at Kipahulu Valley, Maui (2002, 2019, 2022-2023)
+
+![](images/Jon+Ching+-+Ho'oilina+-+Hawaii+Stamp+2024.webp)
+
+(art by [Jon Ching](https://www.jonching.art/))
+
+This data is from a United States Geological Survey (USGS) Pacific Island Ecosystems Research Center (PIERC) research project estimating the prevalence of avian malaria (*Plasmodium relictum*) in forest birds and its primary vector in Hawai'i, *Culex quinquefasciatus*. Here, the mosquito infection data was cleaned before joining the 2002 and 2019 datasets with the 2022-2023 datasets that were all collected within Kipahulu Valley.
+
+Increasing global temperatures have facilitated the invasion of Culex quinquefasicatus mosquitoes into higher elevation critical forest bird habitat, further exacerbating the threat of extinction for native Hawaiian honeycreepers that are extremely susceptible to invasive avian disease. In addition to monitoring mosquito populations in critical bird habitat like Kipahulu Valley, estimating malaria prevalence can be another effective metric of determining
+
+```{r}
+#load libraries
+library(tidyverse)
+library(here)
+library(janitor)
+library(plyr)
+library(reshape2)
+library(glmmTMB)
+library(lme4)
+library(MASS)
+library(bbmle)
+library(ggplot2)
+
+library(broom)
+library(performance)
+library(modelsummary)
+library(tidymodels)
+library(ggthemr)
+
+#for mapping
+library(sf)
+library(rnaturalearth)
+library(rnaturalearthdata)
+library(mapview)
+library(ggrepel)
+```
+
+```{r}
+#bring in data
+inf2002 <- read.csv(here("Data","2002and2019MosquitoInfectionData.csv"))
+inf2022 <- read.csv(here("Data","Kipahulu mosquito infection data 2022 and 2023_v19Sept2025.csv"))
+clean2002 <- read.csv(here("Data","clean2002.csv"))
+
+#map data, had to specify here package :(
+coords <- read.csv(here::here("Data","2002and2019SpatialCoordinateData.csv"))
+```
+
+```{r}
+#functions
+#standard error of the mean
+se <- function(x) sqrt(var(x)/length(x))
+# standard error of the binomial when prev !=0 or 1; approximate std error using 95% CI when prev=0 or 1
+se.final <- function (p,n) {ifelse(sqrt(p*(1-p)/n)==0, ((1-0.05^(1/n))/2), sqrt(p*(1-p)/n))}
+
+```
+
+### Cleaning Kipahulu 2002 and 2019 data
+
+First, I will clean both datasets before joining them together to make the joining easier. Specifically, the methods of determining infection status in these mosquitoes differed between datasets (dissection-based vs. qPCR assay) and those columns will be lightly cleaned for easier joining.
+
+```{r}
+#start cleaning Kipahulu 2002 and 2019 infection data
+newinf <- inf2002 |> 
+  mutate(
+    date=mdy(date_collected),
+    year=year(date),
+    month=month(date),
+    midgut_inf = recode_values(midgut_infection, "N" ~ 0, "Y" ~ 1, "ND"~NA, "NDD"~NA),    #infection status based on midgut dissection, recode values
+    salivary_inf = recode_values(salivary_infection, "N" ~ 0, "Y" ~ 1,"ND"~NA, "NDD"~NA), #infection status based on salivary gland dissection, recode values
+    ThoAmp = as.character(ThoAmp),
+    thorax_qpcr = as.numeric(recode_values(ThoAmp, "0" ~ 0, "3" ~ 1)),                    #infection status based on qPCR dissected thorax
+    AbdAmp = as.character(AbdAmp),
+    #infection status based on qpcr dissected abdomen 
+    abdo_qpcr = as.numeric(recode_values(AbdAmp, "0" ~ 0, "1" ~ 1, "3" ~ 1))
+  ) |> 
+  rowwise() |> #to compute one row at a time, make sure to use ungroup later to revert
+  mutate(
+    inf_sum_diss = sum(c(salivary_inf, midgut_inf), na.rm=FALSE),      #infection status of salivary and midgut dissection, complete cases
+         inf_sum_qpcr = sum(c(thorax_qpcr, abdo_qpcr), na.rm=FALSE),        #infection status of thorax and abdomen qPCR, complete cases
+         inf_sum_all = sum(c(inf_sum_diss, inf_sum_qpcr), na.rm=FALSE)
+    
+    ) |>  #either qPCR or dissection; inflated prev, complete cases, sum of all
+  ungroup() |> 
+  mutate(
+    diss_inf_all = ifelse(inf_sum_diss >= 1, 1, 0),                    #binary infection, 1 if salivary and/or gut infection, dissection, where at least either the salivary or gut has to be positive (1)
+         qpcr_inf_all = ifelse(inf_sum_qpcr >= 1, 1, 0)) |> 
+  #binary infection, 1 if thorax and/or abdomen infection qPCR
+mutate(
+  #create infection status column based on both dissection and qpcr based infection assays
+    sum_infection_status = rowSums(pick(diss_inf_all, qpcr_inf_all), na.rm=TRUE),
+    infection_status = ifelse(sum_infection_status >= 1, 1, 0)
+) |> 
+   write.csv(here("Data","clean2002.csv")) #save cleaned data as csv
+```
+
+### Join 2002-2019 and 2022-2023 Kipahulu datasets together
+
+```{r}
+#try to rename columns to join more easily 
+names(clean2002)
+names(inf2022)
+
+clean2002 <- clean2002 |> clean_names()
+inf2022 <- inf2022 |>  clean_names()
+
+colnames(inf2022)[36] <- "infection_status"
+
+#join the two data sets together
+alldata <- full_join(inf2022, clean2002, join_by(infection_status, site, species, trap_type, month, year, date)) |> 
+  write.csv(here("Data","allkipadata.csv"))
+```
+
+### General Linear Mixed Models (glmms)
+
+Next, I will run some models on my concatenated dataset to see if any factors were significant in affecting infection status/malaria prevalence in the mosquitoes. Both seasonality and mosquito trap type could potentially significantly affect prevalence - but we will see with our models.
+
+```{r}
+alldata <- read.csv(here("Data","allkipadata.csv"))
+
+#maybe look at effect of trap type on infection status? add season column in based on month of collection, maybe filter out to only look at delta site, which has the most data collection going on 
+
+
+alldata <- alldata |> 
+  mutate(
+    #add season column for warm and cool seasons, june-nov is warm, rest is cool 
+season = case_match(month, 1 ~ "cool", 2 ~ "cool", 3 ~ "cool", 4 ~ "cool", 5 ~ "cool", 6 ~ "warm", 7 ~ "warm", 8 ~ "warm", 9 ~ "warm", 10 ~ "warm", 11 ~ "warm", 12 ~ "cool"),
+
+#add trap_target column, egg-laying vs host-seeking, pro, sentinel, cdc are host seeking, gravid is egg laying
+trap_target = case_match(trap_type, "gravid" ~ "egg-laying", "Sen" ~ "host-seeking", "Pro" ~ "host-seeking", "CDC" ~ "host-seeking", "BGS" ~ "host-seeking", "GT" ~ "egg-laying")
+  )
+
+#use Delta site data for modeling, may have better results?
+deltadata <- alldata |> 
+  filter(site=="Delta")
+
+#run models looking at season and trap target on infection status 
+summary(mod1 <- glmmTMB(infection_status ~ season + trap_target + (1|year), family = "binomial", data=deltadata))
+summary(mod2 <- glmmTMB(infection_status ~ trap_target + (1|year), family = "binomial", data=deltadata))
+summary(mod3 <-glmmTMB(infection_status ~ season + (1|year), family = "binomial", data=deltadata))
+summary(mod4 <- glmmTMB(infection_status ~ 1 + (1|year), family = "binomial", data=deltadata))
+
+#compare nested models using anova
+anova(mod1,mod2)
+anova(mod1, mod3)
+```
+
+### Calculating and plotting malaria prevalence by year
+
+Next, we will create some plots showing calculated malaria prevalence across different years. Here, malaria infection status is coded with 0s and 1s (aka is binary) where 0 is negative for infection and 1 is positive for infection. Due to its binary coding, calculating the prevalence or the proportion of the population that is infected is done by taking the average of all the 0s and 1s.
+
+Here, we will be calculating the malaria prevalence at site Delta, which was surveyed in years 2019, 2022, and 2023, but not 2002. Delta site was picked because it was surveyed the most consistently across the years.
+
+```{r}
+#calculate the malaria prevalence by year at Delta site by taking the mean of all the infection statuses, which is coded with 0s and 1s
+deltaprev <-
+  deltadata |> 
+  #had to specify the dplyr package because it wasn't working
+  dplyr::group_by(year) |> 
+  dplyr::summarize(prev=mean(infection_status, na.rm=TRUE),
+            prev_n = length(infection_status),
+            prev_se=se.final(prev, prev_n))
+
+#set cute theme for plots
+ggthemr("dust")
+
+#plot the calculated prevalence
+ggplot(deltaprev, mapping=aes(x=year, y=prev)) +
+  geom_point() +
+  geom_errorbar(aes(ymin = prev - prev_se, ymax= prev + prev_se), width=0.2) +
+  #changed y axis limits to better show data points
+  coord_cartesian(ylim = c(0, 0.3)) +
+  labs(y = "Mosquito Infection Prevalence",
+       x = "Year", title = "Malaria Prevalence at Delta Site by Year")
+
+#save the plot
+ggsave("prevplot.png")
+```
+
+### Creating Maps of Mosquito Sampling Sites on East Maui
+
+The final output will be a map showing all the sites that mosquitoes were collected from in 2002 and 2019. Sites will be color coded to show what years they were used, with sites such as Delta and Fern being used for both 2002 and 2019. Although not shown in the data, both Delta and Palikea sites were surveyed again for the 2022-2023 monitoring efforts.
+
+```{r}
+#reset plot theme for maps
+ggthemr_reset()
+
+#subset coord data to just site coordinates
+sitecoords <- coords |> 
+  filter(Point_type=="camp")
+
+#save those coordinates for mapping
+mysf <- st_as_sf(
+  sitecoords,
+  coords = c("UTM_East", "UTM_North"),
+  crs = 26904
+)
+
+
+#get the Hawai'i polygon from the US states
+hawaii <- ne_states(country = "united states of america", returnclass = "sf") |>
+  subset(name == "Hawaii")
+
+#need to transform to UTM to match my coordinates
+hawaii_utm <- st_transform(hawaii, crs=st_crs(mysf))
+
+
+#plot the polygon with my site coordinates! 
+ggplot() +
+  geom_sf(data=hawaii_utm, fill = "seagreen", color = "gray25", linewidth = 0.3) +
+  geom_sf(data=mysf,  color= "yellow") +
+  coord_sf(
+    xlim = c(790000, 815000),
+    ylim = c(2285000, 2306000),
+    datum = st_crs(mysf)
+  ) +
+  labs(title="Mosquito Sampling Sites 
+       on East Maui") +
+  #use ggrepel for labels, adjust box padding and size accordingly so that everything is visible
+  geom_label_repel(
+    data=mysf,
+     aes(label=Site, geometry=geometry, color = Year),
+    size = 2,
+    stat = "sf_coordinates", 
+    box.padding = 0.1,
+    ) 
+  
+ggsave("mauimap.png")
+```
+
+### References
+
+LaPointe, D.A., Smith, L.K., Aruch, S., Atkinson, C.T., Bellinger, M.R., Buechner, S., Judge, S.W., Paxton, E. and McClure, K.M., 2025, Kīpahulu Valley, Haleakalā National Park, Maui bird, mosquito, and avian malaria infection data, 2002 and 2019: U.S. Geological Survey data release, https://doi.org/10.5066/P1BDBYFY.
