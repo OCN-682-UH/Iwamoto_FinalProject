@@ -1,7 +1,10 @@
 ---
 title: "OCN682 Final Project"
 author: "Mei Iwamoto"
-format: html
+format: 
+  html: 
+    code-fold: true              # code hidden by default, with a toggle button
+    code-summary: "show my hard work"    # customize the button label
 editor: visual
 execute:
   warning: false   # suppress warnings in all chunks
@@ -9,31 +12,27 @@ execute:
   eval: true       # run all chunks (the default)
 ---
 
-## Malaria Prevalence in *Culex quinquefasciatus* mosquitoes at Kipahulu Valley, Maui (2002, 2019, 2022-2023)
+## Malaria Prevalence in *Culex quinquefasciatus* mosquitoes at Kīpahulu Valley, Maui (2002, 2019, 2022-2023)
 
-![](images/Jon+Ching+-+Ho'oilina+-+Hawaii+Stamp+2024.webp)
+![Hawaiian Honeycreepers](https://images.squarespace-cdn.com/content/v1/56c8a6d87c65e44270c2ffe1/1740204842732-OKRGFZVN6DOOPHR44M08/Jon+Ching+-+Ho%27oilina+-+Hawaii+Stamp+2024.jpg?format=2500w)
 
 (art by [Jon Ching](https://www.jonching.art/))
 
-This data is from a United States Geological Survey (USGS) Pacific Island Ecosystems Research Center (PIERC) research project estimating the prevalence of avian malaria (*Plasmodium relictum*) in forest birds and its primary vector in Hawai'i, *Culex quinquefasciatus*. Here, the mosquito infection data was cleaned before joining the 2002 and 2019 datasets with the 2022-2023 datasets that were all collected within Kipahulu Valley.
+This data is from a United States Geological Survey (USGS) Pacific Island Ecosystems Research Center (PIERC) research project estimating the prevalence of avian malaria (*Plasmodium relictum*) in forest birds and its primary vector in Hawai'i, *Culex quinquefasciatus*. Here, the mosquito infection data was cleaned before joining the 2002 and 2019 datasets with the 2022-2023 datasets that were all collected within Kīpahulu Valley.
 
-Increasing global temperatures have facilitated the invasion of Culex quinquefasicatus mosquitoes into higher elevation critical forest bird habitat, further exacerbating the threat of extinction for native Hawaiian honeycreepers that are extremely susceptible to invasive avian disease. In addition to monitoring mosquito populations in critical bird habitat like Kipahulu Valley, estimating malaria prevalence can be another effective metric of determining
+Increasing global temperatures have facilitated the invasion of *Culex quinquefasicatus* mosquitoes into higher elevation critical forest bird habitat, further exacerbating the threat of extinction for native Hawaiian honeycreepers that are extremely susceptible to introduced mosquito-borne disease. In addition to monitoring mosquito populations in critical bird habitat like Kīpahulu Valley, estimating malaria prevalence can be another effective metric for Hawaiian honeycreeper conservation efforts.
 
 ```{r}
 #load libraries
 library(tidyverse)
 library(here)
 library(janitor)
-library(plyr)
-library(reshape2)
 library(glmmTMB)
 library(lme4)
 library(MASS)
 library(bbmle)
 library(ggplot2)
 
-library(broom)
-library(performance)
 library(modelsummary)
 library(tidymodels)
 library(ggthemr)
@@ -42,14 +41,14 @@ library(ggthemr)
 library(sf)
 library(rnaturalearth)
 library(rnaturalearthdata)
-library(mapview)
+library(rnaturalearthhires)
 library(ggrepel)
 ```
 
 ```{r}
 #bring in data
-inf2002 <- read.csv(here("Data","2002and2019MosquitoInfectionData.csv"))
-inf2022 <- read.csv(here("Data","Kipahulu mosquito infection data 2022 and 2023_v19Sept2025.csv"))
+inf2002 <- read.csv(here::here("Data","2002and2019MosquitoInfectionData.csv"))
+inf2022 <- read.csv(here::here("Data","Kipahulu mosquito infection data 2022 and 2023_v19Sept2025.csv"))
 clean2002 <- read.csv(here("Data","clean2002.csv"))
 
 #map data, had to specify here package :(
@@ -65,7 +64,7 @@ se.final <- function (p,n) {ifelse(sqrt(p*(1-p)/n)==0, ((1-0.05^(1/n))/2), sqrt(
 
 ```
 
-### Cleaning Kipahulu 2002 and 2019 data
+### Cleaning Kīpahulu 2002 and 2019 data
 
 First, I will clean both datasets before joining them together to make the joining easier. Specifically, the methods of determining infection status in these mosquitoes differed between datasets (dissection-based vs. qPCR assay) and those columns will be lightly cleaned for easier joining.
 
@@ -104,7 +103,7 @@ mutate(
    write.csv(here("Data","clean2002.csv")) #save cleaned data as csv
 ```
 
-### Join 2002-2019 and 2022-2023 Kipahulu datasets together
+### Join 2002-2019 and 2022-2023 Kīpahulu datasets together
 
 ```{r}
 #try to rename columns to join more easily 
@@ -118,15 +117,17 @@ colnames(inf2022)[36] <- "infection_status"
 
 #join the two data sets together
 alldata <- full_join(inf2022, clean2002, join_by(infection_status, site, species, trap_type, month, year, date)) |> 
-  write.csv(here("Data","allkipadata.csv"))
+  write.csv(here::here("Data","allkipadata.csv"))
 ```
 
 ### General Linear Mixed Models (glmms)
 
 Next, I will run some models on my concatenated dataset to see if any factors were significant in affecting infection status/malaria prevalence in the mosquitoes. Both seasonality and mosquito trap type could potentially significantly affect prevalence - but we will see with our models.
 
+Here, I will run GLMMs because I am working with infection data that is binary and I will run nested models that I can compare with using anova.
+
 ```{r}
-alldata <- read.csv(here("Data","allkipadata.csv"))
+alldata <- read.csv(here::here("Data","allkipadata.csv"))
 
 #maybe look at effect of trap type on infection status? add season column in based on month of collection, maybe filter out to only look at delta site, which has the most data collection going on 
 
@@ -154,6 +155,10 @@ summary(mod4 <- glmmTMB(infection_status ~ 1 + (1|year), family = "binomial", da
 anova(mod1,mod2)
 anova(mod1, mod3)
 ```
+
+When comparing mod 1 (season + trap type) with mod 2 (trap type only), mod 2 has the lower AIC value (91.353) compared to mod 1, indicating that the model with trap type only may be a better fit than the model with both trap type and season.
+
+And when I compared mod 1 (season + trap type) with mod 3 (season), mod 3 has the lower AIC value of 92.682, indicating that it may be a better fit for the data.
 
 ### Calculating and plotting malaria prevalence by year
 
@@ -187,6 +192,8 @@ ggplot(deltaprev, mapping=aes(x=year, y=prev)) +
 ggsave("prevplot.png")
 ```
 
+Looking at the plot, it looks like there was not much significant difference in prevalence across the years surveyed. All the error bars overlap with each other.
+
 ### Creating Maps of Mosquito Sampling Sites on East Maui
 
 The final output will be a map showing all the sites that mosquitoes were collected from in 2002 and 2019. Sites will be color coded to show what years they were used, with sites such as Delta and Fern being used for both 2002 and 2019. Although not shown in the data, both Delta and Palikea sites were surveyed again for the 2022-2023 monitoring efforts.
@@ -205,7 +212,6 @@ mysf <- st_as_sf(
   coords = c("UTM_East", "UTM_North"),
   crs = 26904
 )
-
 
 #get the Hawai'i polygon from the US states
 hawaii <- ne_states(country = "united states of america", returnclass = "sf") |>
